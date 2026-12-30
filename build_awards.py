@@ -158,7 +158,10 @@ def extract_data():
             wine, vintage, source, score, premio, idate, iyear = (row + [None] * 8)[:7]
             vintage = int(vintage) if isinstance(vintage, (int, float)) and vintage else vintage
             iyear = int(iyear) if isinstance(iyear, (int, float)) and iyear else iyear
-            add(vina_label, vina_label, '', '—', vintage, source, score, premio, iyear)
+            # La columna "Wine" distingue la submarca (ej: "Seña" vs "Rocas de Seña"),
+            # para que en la página se pueda elegir cuál ver en vez de mostrarlas mezcladas.
+            submarca = clean(wine) if isinstance(wine, str) and wine.strip() else vina_label
+            add(vina_label, submarca, '', '—', vintage, source, score, premio, iyear)
 
     return records
 
