@@ -204,32 +204,44 @@ def build(force=False):
 
 
 def git_commit_and_push(message):
-    """Sube a GitHub los archivos que build_awards.py haya modificado
-    (Awards.html), para que Vercel los despliegue solo.
-    Si no hay nada para subir, o git falla (sin conexión, conflicto, etc.),
-    queda registrado en el log y no interrumpe el resto del script."""
+    """Sube a GitHub el Awards.html que build_awards.py haya modificado, para
+    que Vercel lo despliegue solo. Si un envío anterior falló, el commit queda
+    pendiente y se reintenta en cada corrida, aunque los Excel no cambien.
+    Si git falla (sin conexión, conflicto, etc.), queda registrado en el log
+    y no interrumpe el resto del script."""
+    # La tarea programada corre sin consola: git no debe abrir ventanas ni
+    # quedarse esperando un inicio de sesión que nadie va a responder.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
+
     def run(*args):
         return subprocess.run(
-            ['git', *args], cwd=BASE_DIR, capture_output=True, text=True
+            ['git', *args], cwd=BASE_DIR, env=env, stdin=subprocess.DEVNULL,
+            capture_output=True, encoding='utf-8', errors='replace',
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)
         )
+
+    def detail(result):
+        return f'(código {result.returncode})\n{result.stdout}{result.stderr}'
 
     try:
         run('add', 'Awards.html')
 
         status = run('status', '--porcelain', 'Awards.html')
-        if not status.stdout.strip():
-            log('Git: nada que subir (sin cambios en Awards.html).')
-            return
+        if status.stdout.strip():
+            commit = run('commit', '-m', message, '--', 'Awards.html')
+            if commit.returncode != 0:
+                log('ADVERTENCIA: git commit falló ' + detail(commit))
+                return
 
-        commit = run('commit', '-m', message)
-        if commit.returncode != 0:
-            log('ADVERTENCIA: git commit falló:\n' + commit.stdout + commit.stderr)
+        pending = run('rev-list', '--count', '@{upstream}..HEAD')
+        if pending.returncode == 0 and pending.stdout.strip() == '0':
+            log('Git: nada que subir.')
             return
 
         push = run('push', 'origin', 'HEAD')
         if push.returncode != 0:
-            log('ADVERTENCIA: git push falló (revisar conexión/credenciales):\n'
-                + push.stdout + push.stderr)
+            log('ADVERTENCIA: git push falló, se reintentará en la próxima corrida '
+                + detail(push))
             return
 
         log('Git: cambios subidos a GitHub correctamente (Vercel debería redesplegar).')
@@ -239,14 +251,11 @@ def git_commit_and_push(message):
 
 if __name__ == '__main__':
     force = '--force' in sys.argv
-    changed = False
 
     try:
-        if build(force=force):
-            changed = True
+        build(force=force)
     except Exception:
         log('ERROR inesperado:\n' + traceback.format_exc())
         sys.exit(1)
 
-    if changed:
-        git_commit_and_push('Actualización automática (Awards)')
+    git_commit_and_push('Actualización automática (Awards)')
